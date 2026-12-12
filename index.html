@@ -15,8 +15,7 @@
     <!-- ========= HEADER ========= -->
     <header>
         <div class="brand">
-            <div class="brand-icon">$</div>
-            <h1>Cambios<span class="highlight">Mussa</span></h1>
+            <h1><img class="brand-logo" src="assets/logo-mussa.png" alt="Cambios Mussa" width="503" height="295"></h1>
         </div>
         <span class="date-badge" id="today-date"></span>
     </header>
@@ -46,40 +45,40 @@
     ========================================= -->
     <section id="tab-content-calculator" class="tab-content active" role="tabpanel" aria-labelledby="tab-calculator">
 
-        <div class="toggle-container">
-            <button id="btn-cop-ves" class="toggle-btn active">🇨🇴 COP → VES 🇻🇪</button>
-            <button id="btn-ves-cop" class="toggle-btn">🇻🇪 VES → COP 🇨🇴</button>
-        </div>
-
-        <div class="input-group">
-            <label for="amount-in" id="label-in">Recibes (Pesos COP)</label>
-            <div class="input-wrapper">
-                <span class="currency-symbol" id="symbol-in">$</span>
-                <input type="number" id="amount-in" placeholder="0.00" inputmode="decimal" aria-label="Monto a convertir">
+        <div class="multi-converter">
+            <div class="input-group">
+                <label for="conv-usd">Dólares (USD)</label>
+                <div class="input-wrapper">
+                    <span class="currency-symbol">US$</span>
+                    <input type="number" id="conv-usd" data-currency="USD" placeholder="0.00" inputmode="decimal">
+                </div>
             </div>
-        </div>
-
-        <div class="exchange-icon">
-            <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
-        </div>
-
-        <div class="output-group">
-            <label id="label-out">Entregas (Bolívares VES)</label>
-            <div class="output-value">
-                <span class="currency-symbol" id="symbol-out">Bs.</span>
-                <span id="amount-out">0.00</span>
+            <div class="input-group">
+                <label for="conv-cop">Pesos (COP)</label>
+                <div class="input-wrapper">
+                    <span class="currency-symbol">$</span>
+                    <input type="number" id="conv-cop" data-currency="COP" placeholder="0.00" inputmode="decimal">
+                </div>
             </div>
+            <div class="input-group">
+                <label for="conv-ves">Bolívares (VES)</label>
+                <div class="input-wrapper">
+                    <span class="currency-symbol">Bs.</span>
+                    <input type="number" id="conv-ves" data-currency="VES" placeholder="0.00" inputmode="decimal">
+                </div>
+            </div>
+            <p class="multi-rates" id="multi-rates"></p>
         </div>
 
         <!-- DETAILS CARD con ganancias duales -->
         <div class="details-card">
             <div class="detail-row">
                 <span>Tasa Aplicada (con ganancia)</span>
-                <span id="applied-rate" class="highlight-text">0.0000</span>
+                <span id="applied-rate" class="highlight-text">—</span>
             </div>
             <div class="detail-row">
                 <span>Tasa Base (sin ganancia)</span>
-                <span id="base-rate" class="muted-text">0.0000</span>
+                <span id="base-rate" class="muted-text">—</span>
             </div>
             <div class="profit-section">
                 <div class="detail-row profit-row">
@@ -95,6 +94,13 @@
                         Ganancia en Pesos
                     </span>
                     <span id="profit-cop" class="profit-text-cop">$ 0.00</span>
+                </div>
+                <div class="detail-row profit-row">
+                    <span class="profit-label">
+                        <span class="profit-dot dot-usd"></span>
+                        Ganancia en Dólares
+                    </span>
+                    <span id="profit-usd" class="profit-text-usd">US$ 0.00</span>
                 </div>
             </div>
         </div>
@@ -150,7 +156,16 @@
                 <span class="summary-label">Ganancia COP</span>
                 <span class="summary-value profit-text-cop" id="summary-profit-cop">$0.00</span>
             </div>
+            <div class="summary-item">
+                <span class="summary-label">Ganancia USD</span>
+                <span class="summary-value profit-text-usd" id="summary-profit-usd">US$ 0.00</span>
+            </div>
         </div>
+
+        <button id="btn-report" class="outline-btn report-btn" aria-label="Generar el reporte PDF del período">
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+            Reporte PDF del período
+        </button>
 
         <div id="history-list" class="history-list" aria-live="polite" aria-label="Lista de cambios registrados">
             <!-- Rendered by JS -->
@@ -241,6 +256,35 @@
 
 <!-- Toast de notificaciones -->
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<section id="print-report" class="print-report">
+    <img class="report-logo" src="assets/logo-mussa.png" alt="Cambios Mussa" width="503" height="295">
+    <h1>Reporte de cambios</h1>
+    <p class="report-range" id="report-range"></p>
+    <p class="report-generated" id="report-generated"></p>
+    <table class="report-table">
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Recibido</th>
+                <th>Entregado</th>
+                <th>Ganancia Bs.</th>
+                <th>Ganancia COP</th>
+                <th>Ganancia USD</th>
+            </tr>
+        </thead>
+        <tbody id="report-rows"></tbody>
+        <tfoot>
+            <tr>
+                <th colspan="3" id="report-count"></th>
+                <td id="report-ves"></td>
+                <td id="report-cop"></td>
+                <td id="report-usd"></td>
+            </tr>
+        </tfoot>
+    </table>
+    <p class="report-note" id="report-note"></p>
+</section>
 
 <script src="script.js"></script>
 </body>

@@ -9,15 +9,17 @@
 //  STATE
 // ─────────────────────────────────────────────────────────
 let config = { usdCop: 4200, usdVes: 1000, margin: 5 };
-let currentMode = 'COP_TO_VES'; // or 'VES_TO_COP'
 let history = [];
+let convFrom = 'COP';
 
 /** Holds results of the most recent calculation (for registering) */
-let lastCalc = {
-    amountIn: 0, amountOut: 0,
-    profitVes: 0, profitCop: 0,
-    appliedRate: 0, baseRate: 0
-};
+let lastCalc = { amountIn: 0 };
+
+const CURRENCIES = ['USD', 'COP', 'VES'];
+const STRENGTH  = { COP: 0, VES: 1, USD: 2 };
+const CUR_LABEL = { COP: 'COP', VES: 'Bs.', USD: 'USD' };
+const CUR_FLAG  = { COP: '🇨🇴', VES: '🇻🇪', USD: '🇺🇸' };
+const CUR_SYM   = { COP: '$', VES: 'Bs.', USD: 'US$' };
 
 // ─────────────────────────────────────────────────────────
 //  DOM REFERENCES
@@ -26,20 +28,15 @@ const tabBtns    = document.querySelectorAll('.tab-btn');
 const tabPanels  = document.querySelectorAll('.tab-content');
 
 // Calculator
-const btnCopVes     = document.getElementById('btn-cop-ves');
-const btnVesCop     = document.getElementById('btn-ves-cop');
-const inputAmountIn = document.getElementById('amount-in');
-const labelIn       = document.getElementById('label-in');
-const symbolIn      = document.getElementById('symbol-in');
-const amountOutEl   = document.getElementById('amount-out');
-const labelOut      = document.getElementById('label-out');
-const symbolOut     = document.getElementById('symbol-out');
 const appliedRateEl = document.getElementById('applied-rate');
 const baseRateEl    = document.getElementById('base-rate');
 const profitVesEl   = document.getElementById('profit-ves');
 const profitCopEl   = document.getElementById('profit-cop');
+const profitUsdEl   = document.getElementById('profit-usd');
 const btnRegister   = document.getElementById('btn-register');
 const btnGoPublicity= document.getElementById('btn-go-publicity');
+const convInputs    = document.querySelectorAll('.multi-converter input');
+const multiRatesEl  = document.getElementById('multi-rates');
 
 // History
 const filterFromEl        = document.getElementById('filter-from');
@@ -50,6 +47,16 @@ const historyListEl       = document.getElementById('history-list');
 const summaryCountEl      = document.getElementById('summary-count');
 const summaryProfitVesEl  = document.getElementById('summary-profit-ves');
 const summaryProfitCopEl  = document.getElementById('summary-profit-cop');
+const summaryProfitUsdEl  = document.getElementById('summary-profit-usd');
+const btnReport           = document.getElementById('btn-report');
+const reportRangeEl       = document.getElementById('report-range');
+const reportGeneratedEl   = document.getElementById('report-generated');
+const reportRowsEl        = document.getElementById('report-rows');
+const reportCountEl       = document.getElementById('report-count');
+const reportVesEl         = document.getElementById('report-ves');
+const reportCopEl         = document.getElementById('report-cop');
+const reportUsdEl         = document.getElementById('report-usd');
+const reportNoteEl        = document.getElementById('report-note');
 
 // Config
 const inputUsdCop   = document.getElementById('usd-cop');
@@ -67,6 +74,8 @@ const btnGenerateImg = document.getElementById('btn-generate-img');
 const canvasWrapper  = document.getElementById('canvas-wrapper');
 const pubCanvas      = document.getElementById('pub-canvas');
 const btnDownloadImg = document.getElementById('btn-download-img');
+const logoImg        = new Image();
+logoImg.src          = 'assets/logo-mussa.png';
 
 // Misc
 const todayDateEl = document.getElementById('today-date');
@@ -80,7 +89,8 @@ function init() {
     setTodayDate();
     setDefaultFilterDates();
     setupEventListeners();
-    updateCalculatorUI();
+    updateMultiRates();
+    convert();
     renderHistory();
     updatePublicityRatePreview();
 }
@@ -133,14 +143,13 @@ function setupEventListeners() {
     tabBtns.forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
     // Calculator
-    btnCopVes.addEventListener('click', () => setMode('COP_TO_VES'));
-    btnVesCop.addEventListener('click', () => setMode('VES_TO_COP'));
-    inputAmountIn.addEventListener('input', calculate);
+    convInputs.forEach(el => el.addEventListener('input', () => convertFrom(el)));
     btnRegister.addEventListener('click', registerTransaction);
     btnGoPublicity.addEventListener('click', () => switchTab('publicity'));
 
     // History
     btnFilter.addEventListener('click', renderHistory);
+    btnReport.addEventListener('click', generateReport);
     btnClearAll.addEventListener('click', clearAllHistory);
 
     // Config
@@ -176,100 +185,71 @@ function switchTab(tabId) {
 // ─────────────────────────────────────────────────────────
 //  CALCULATOR
 // ─────────────────────────────────────────────────────────
-function setMode(mode) {
-    currentMode = mode;
-    btnCopVes.classList.toggle('active', mode === 'COP_TO_VES');
-    btnVesCop.classList.toggle('active', mode === 'VES_TO_COP');
-
-    if (mode === 'COP_TO_VES') {
-        labelIn.textContent  = 'Recibes (Pesos COP)';
-        symbolIn.textContent = '$';
-        labelOut.textContent = 'Entregas (Bolívares VES)';
-        symbolOut.textContent= 'Bs.';
-    } else {
-        labelIn.textContent  = 'Recibes (Bolívares VES)';
-        symbolIn.textContent = 'Bs.';
-        labelOut.textContent = 'Entregas (Pesos COP)';
-        symbolOut.textContent= '$';
-    }
-
-    if (inputAmountIn.value && parseFloat(inputAmountIn.value) > 0) {
-        calculate();
-    } else {
-        updateCalculatorUI();
-    }
+function profitShare(currency) {
+    const marginRatio = config.margin / 100;
+    return currency === 'COP' ? marginRatio / (1 + marginRatio) : marginRatio;
 }
 
-/**
- * Core calculation.
- * baseRate  = COP per 1 VES  (usdCop / usdVes)
- * appliedRate:
- *   COP→VES: higher COP/VES = client gets fewer VES → profit in VES
- *   VES→COP: lower  COP/VES = client gets fewer COP → profit in COP
- * Profit is always shown in BOTH currencies.
- */
-function calculate() {
-    const raw = inputAmountIn.value;
-    if (!raw || isNaN(raw) || parseFloat(raw) <= 0) {
-        amountOutEl.textContent = '0.00';
-        lastCalc = { amountIn:0, amountOut:0, profitVes:0, profitCop:0, appliedRate:0, baseRate:0 };
-        updateCalculatorUI();
-        return;
-    }
+function exchange(from, to, amount) {
+    const rates       = { USD: 1, COP: config.usdCop, VES: config.usdVes };
+    const keep        = 1 - profitShare(from);
+    const givesWeak   = STRENGTH[from] < STRENGTH[to];
+    const weak        = givesWeak ? from : to;
+    const strong      = givesWeak ? to : from;
+    const baseRate    = rates[weak] / rates[strong];
+    const appliedRate = round2(givesWeak ? baseRate / keep : baseRate * keep);
+    const amountOut   = round2(givesWeak ? amount / appliedRate : amount * appliedRate);
+    const fairOut     = round2(givesWeak ? amount / baseRate : amount * baseRate);
 
-    const amount      = parseFloat(raw);
-    const marginRatio = config.margin / 100;
-    const baseRate    = config.usdCop / config.usdVes;  // COP per VES
-
-    let result = 0, effectiveRate = 0, profitVes = 0, profitCop = 0;
-
-    if (currentMode === 'COP_TO_VES') {
-        // Client gives COP, receives VES.
-        // We sell VES at a higher COP price → effectiveRate > baseRate
-        effectiveRate = baseRate * (1 + marginRatio);
-        result        = amount / effectiveRate;
-
-        const fairVES = amount / baseRate;   // what client WOULD get at fair rate
-        profitVes = fairVES - result;        // VES we keep
-        profitCop = profitVes * baseRate;    // equivalent in COP
-    } else {
-        // Client gives VES, receives COP.
-        // We buy VES at a lower COP price → effectiveRate < baseRate
-        effectiveRate = baseRate * (1 - marginRatio);
-        result        = amount * effectiveRate;
-
-        const fairCOP = amount * baseRate;   // what client WOULD get at fair rate
-        profitCop = fairCOP - result;        // COP we keep
-        profitVes = profitCop / baseRate;    // equivalent in VES
-    }
-
-    lastCalc = { amountIn: amount, amountOut: result, profitVes, profitCop, appliedRate: effectiveRate, baseRate };
-
-    amountOutEl.textContent  = fmt(result);
-    appliedRateEl.textContent= effectiveRate.toFixed(4);
-    baseRateEl.textContent   = baseRate.toFixed(4);
-    profitVesEl.textContent  = 'Bs. ' + fmt(profitVes);
-    profitCopEl.textContent  = '$ '   + fmt(profitCop);
+    return {
+        baseRate, appliedRate, amountOut,
+        profit: round2(fairOut - amountOut),
+        unit:   `${CUR_LABEL[weak]}/${CUR_LABEL[strong]}`
+    };
 }
 
-/** Updates rate displays without re-running a calculation */
-function updateCalculatorUI() {
-    if (!config.usdVes) return;
-    const baseRate    = config.usdCop / config.usdVes;
-    const marginRatio = config.margin / 100;
+function convertFrom(sourceEl) {
+    convFrom = sourceEl.dataset.currency;
+    convert();
+}
 
-    baseRateEl.textContent = baseRate.toFixed(4);
+function convert() {
+    const sourceEl = [...convInputs].find(el => el.dataset.currency === convFrom);
+    const amount   = round2(parseFloat(sourceEl.value));
+    const valid    = amount > 0;
+    const targets  = CURRENCIES.filter(c => c !== convFrom);
+    const ops      = {};
+    const profits  = { [convFrom]: valid ? round2(amount * profitShare(convFrom)) : 0 };
 
-    if (currentMode === 'COP_TO_VES') {
-        appliedRateEl.textContent = (baseRate * (1 + marginRatio)).toFixed(4);
-    } else {
-        appliedRateEl.textContent = (baseRate * (1 - marginRatio)).toFixed(4);
-    }
+    targets.forEach(c => {
+        ops[c]     = exchange(convFrom, c, valid ? amount : 0);
+        profits[c] = ops[c].profit;
+    });
 
-    if (!inputAmountIn.value || parseFloat(inputAmountIn.value) <= 0) {
-        profitVesEl.textContent = 'Bs. 0.00';
-        profitCopEl.textContent = '$ 0.00';
-    }
+    convInputs.forEach(el => {
+        const currency = el.dataset.currency;
+        el.closest('.input-group').classList.toggle('is-source', currency === convFrom);
+        if (currency !== convFrom) el.value = valid ? ops[currency].amountOut.toFixed(2) : '';
+    });
+
+    appliedRateEl.textContent = targets.map(c => `${ops[c].appliedRate.toFixed(2)} ${ops[c].unit}`).join('\n');
+    baseRateEl.textContent    = targets.map(c => `${ops[c].baseRate.toFixed(4)} ${ops[c].unit}`).join('\n');
+    profitVesEl.textContent   = 'Bs. ' + fmt(profits.VES);
+    profitCopEl.textContent   = '$ '   + fmt(profits.COP);
+    profitUsdEl.textContent   = 'US$ ' + fmt(profits.USD);
+
+    lastCalc = !valid ? { amountIn: 0 } : {
+        from:         convFrom,
+        amountIn:     amount,
+        amountsOut:   Object.fromEntries(targets.map(c => [c, ops[c].amountOut])),
+        appliedRates: Object.fromEntries(targets.map(c => [c, ops[c].appliedRate])),
+        baseRates:    Object.fromEntries(targets.map(c => [c, ops[c].baseRate])),
+        profits
+    };
+}
+
+function updateMultiRates() {
+    multiRatesEl.textContent = `1 USD = ${fmt(config.usdCop)} COP = ${fmt(config.usdVes)} Bs.`;
 }
 
 // ─────────────────────────────────────────────────────────
@@ -281,21 +261,18 @@ function registerTransaction() {
         return;
     }
 
-    const symbolInText  = currentMode === 'COP_TO_VES' ? 'COP' : 'VES';
-    const symbolOutText = currentMode === 'COP_TO_VES' ? 'VES' : 'COP';
-
     const record = {
         id:           Date.now(),
         timestamp:    new Date().toISOString(),
-        mode:         currentMode,
+        mode:         `${lastCalc.from}_IN`,
         amountIn:     lastCalc.amountIn,
-        amountOut:    lastCalc.amountOut,
-        appliedRate:  lastCalc.appliedRate,
-        baseRate:     lastCalc.baseRate,
-        profitVes:    lastCalc.profitVes,
-        profitCop:    lastCalc.profitCop,
-        symbolIn:     symbolInText,
-        symbolOut:    symbolOutText
+        amountsOut:   lastCalc.amountsOut,
+        appliedRates: lastCalc.appliedRates,
+        baseRates:    lastCalc.baseRates,
+        profitVes:    lastCalc.profits.VES,
+        profitCop:    lastCalc.profits.COP,
+        profitUsd:    lastCalc.profits.USD,
+        symbolIn:     lastCalc.from
     };
 
     history.unshift(record);
@@ -303,33 +280,53 @@ function registerTransaction() {
     showToast('✓ Cambio registrado');
 
     // Reset calculator
-    inputAmountIn.value  = '';
-    lastCalc = { amountIn:0, amountOut:0, profitVes:0, profitCop:0, appliedRate:0, baseRate:0 };
-    amountOutEl.textContent = '0.00';
-    updateCalculatorUI();
+    convInputs.forEach(el => { el.value = ''; });
+    convert();
 }
 
 // ─────────────────────────────────────────────────────────
 //  HISTORY
 // ─────────────────────────────────────────────────────────
-function renderHistory() {
+function filteredHistory() {
     const from = filterFromEl.value ? new Date(filterFromEl.value + 'T00:00:00') : null;
     const to   = filterToEl.value   ? new Date(filterToEl.value   + 'T23:59:59') : null;
 
-    const filtered = history.filter(item => {
+    return history.filter(item => {
         const d = new Date(item.timestamp);
         if (from && d < from) return false;
         if (to   && d > to)   return false;
         return true;
     });
+}
 
-    // Totals
-    let totalVes = 0, totalCop = 0;
-    filtered.forEach(item => { totalVes += item.profitVes; totalCop += item.profitCop; });
+function profitTotals(items) {
+    const totals = { ves: 0, cop: 0, usd: 0 };
+    items.forEach(item => {
+        totals.ves += round2(item.profitVes);
+        totals.cop += round2(item.profitCop);
+        totals.usd += round2(item.profitUsd || 0);
+    });
+    return totals;
+}
+
+function receivedText(item) {
+    return `${CUR_SYM[item.symbolIn]} ${fmt(item.amountIn)} ${item.symbolIn}`;
+}
+
+function deliveredText(item, separator) {
+    return item.amountsOut
+        ? Object.entries(item.amountsOut).map(([c, v]) => `${CUR_SYM[c]} ${fmt(v)} ${c}`).join(separator)
+        : `${CUR_SYM[item.symbolOut]} ${fmt(item.amountOut)} ${item.symbolOut}`;
+}
+
+function renderHistory() {
+    const filtered = filteredHistory();
+    const totals   = profitTotals(filtered);
 
     summaryCountEl.textContent     = filtered.length;
-    summaryProfitVesEl.textContent = fmt(totalVes) + ' Bs';
-    summaryProfitCopEl.textContent = '$ ' + fmt(totalCop);
+    summaryProfitVesEl.textContent = fmt(totals.ves) + ' Bs';
+    summaryProfitCopEl.textContent = '$ ' + fmt(totals.cop);
+    summaryProfitUsdEl.textContent = 'US$ ' + fmt(totals.usd);
 
     if (filtered.length === 0) {
         historyListEl.innerHTML = `
@@ -346,9 +343,9 @@ function renderHistory() {
         const d    = new Date(item.timestamp);
         const date = d.toLocaleDateString('es-VE', { day:'numeric', month:'short', year:'numeric' });
         const time = d.toLocaleTimeString('es-VE', { hour:'2-digit', minute:'2-digit' });
-        const modeLabel = item.mode === 'COP_TO_VES' ? '🇨🇴 → 🇻🇪 COP→VES' : '🇻🇪 → 🇨🇴 VES→COP';
-        const inSym  = item.symbolIn  === 'COP' ? '$'   : 'Bs.';
-        const outSym = item.symbolOut === 'VES' ? 'Bs.' : '$';
+        const modeLabel = item.symbolOut
+            ? `${CUR_FLAG[item.symbolIn]} → ${CUR_FLAG[item.symbolOut]} ${item.symbolIn}→${item.symbolOut}`
+            : `${CUR_FLAG[item.symbolIn]} Recibido en ${item.symbolIn}`;
 
         return `
         <div class="history-item" data-id="${item.id}">
@@ -357,13 +354,14 @@ function renderHistory() {
                 <span class="history-item-date">${date} ${time}</span>
             </div>
             <div class="history-item-amounts">
-                <span>${inSym} ${fmt(item.amountIn)} ${item.symbolIn}</span>
+                <span>${receivedText(item)}</span>
                 <span class="arrow">→</span>
-                <span>${outSym} ${fmt(item.amountOut)} ${item.symbolOut}</span>
+                <span>${deliveredText(item, ' o ')}</span>
             </div>
             <div class="history-item-profits">
                 <span class="history-profit-pill pill-ves">Bs. ${fmt(item.profitVes)}</span>
                 <span class="history-profit-pill pill-cop">$ ${fmt(item.profitCop)} COP</span>
+                ${item.profitUsd != null ? `<span class="history-profit-pill pill-usd">US$ ${fmt(item.profitUsd)}</span>` : ''}
             </div>
             <button class="history-item-delete" onclick="deleteRecord(${item.id})" title="Eliminar registro" aria-label="Eliminar registro">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -389,6 +387,60 @@ function clearAllHistory() {
     showToast('Historial limpiado');
 }
 
+function generateReport() {
+    renderHistory();
+    const items = filteredHistory();
+    if (items.length === 0) {
+        showToast('⚠️ No hay registros en este período');
+        return;
+    }
+
+    const totals     = profitTotals(items);
+    const withoutUsd = items.filter(item => item.profitUsd == null).length;
+    const fromText   = filterFromEl.value ? `del ${fmtInputDate(filterFromEl.value)}` : 'desde el primer registro';
+    const toText     = filterToEl.value   ? `al ${fmtInputDate(filterToEl.value)}`   : 'hasta hoy';
+
+    reportRangeEl.textContent     = `Período: ${fromText} ${toText}`;
+    reportGeneratedEl.textContent = 'Generado el ' + new Date().toLocaleString('es-VE', {
+        day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+    reportRowsEl.replaceChildren(...[...items]
+        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))
+        .map(reportRow));
+    reportCountEl.textContent = `Total (${items.length} ${items.length === 1 ? 'cambio' : 'cambios'})`;
+    reportVesEl.textContent   = 'Bs. ' + fmt(totals.ves);
+    reportCopEl.textContent   = '$ '   + fmt(totals.cop);
+    reportUsdEl.textContent   = 'US$ ' + fmt(totals.usd);
+    reportNoteEl.textContent  = withoutUsd === 0 ? ''
+        : withoutUsd === 1
+            ? '1 cambio registrado antes de que existiera la ganancia en dólares no suma a ese total.'
+            : `${withoutUsd} cambios registrados antes de que existiera la ganancia en dólares no suman a ese total.`;
+
+    const pageTitle = document.title;
+    document.title = `Reporte Cambios Mussa ${filterFromEl.value || 'inicio'} a ${filterToEl.value || 'hoy'}`;
+    window.addEventListener('afterprint', () => { document.title = pageTitle; }, { once: true });
+    window.print();
+}
+
+function reportRow(item) {
+    const d   = new Date(item.timestamp);
+    const row = document.createElement('tr');
+    [
+        d.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + '\n' +
+            d.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }),
+        receivedText(item),
+        deliveredText(item, '\no '),
+        'Bs. ' + fmt(item.profitVes),
+        '$ '   + fmt(item.profitCop),
+        item.profitUsd != null ? 'US$ ' + fmt(item.profitUsd) : '—'
+    ].forEach(text => {
+        const cell = document.createElement('td');
+        cell.textContent = text;
+        row.appendChild(cell);
+    });
+    return row;
+}
+
 // ─────────────────────────────────────────────────────────
 //  CONFIG
 // ─────────────────────────────────────────────────────────
@@ -406,7 +458,7 @@ function updateRatePreview() {
     const base   = cop / ves;
     const margin = isNaN(m) ? 0 : m / 100;
     previewBase.textContent    = base.toFixed(4) + ' COP/VES';
-    previewApplied.textContent = (base * (1 + margin)).toFixed(4) + ' COP/VES';
+    previewApplied.textContent = round2(base * (1 + margin)).toFixed(2) + ' COP/VES';
 }
 
 function saveConfig() {
@@ -422,9 +474,9 @@ function saveConfig() {
     config = { usdCop: cop, usdVes: ves, margin: m };
     saveData();
     showToast('✓ Configuración guardada');
-    updateCalculatorUI();
-    calculate();
     updatePublicityRatePreview();
+    updateMultiRates();
+    convert();
 }
 
 // ─────────────────────────────────────────────────────────
@@ -434,7 +486,7 @@ function updatePublicityRatePreview() {
     if (!config.usdVes) return;
     const baseRate    = config.usdCop / config.usdVes;
     const marginRatio = config.margin / 100;
-    const applied     = baseRate * (1 + marginRatio);
+    const applied     = round2(baseRate * (1 + marginRatio));
     pubPreviewRate.textContent = applied.toFixed(2) + ' COP/Bs';
 }
 
@@ -442,7 +494,7 @@ function generateImage() {
     const baseRate    = config.usdCop / config.usdVes;
     const marginRatio = config.margin / 100;
     // Tasa aplicada COP/VES (cuántos COP vale 1 VES, con ganancia)
-    const appliedRate = baseRate * (1 + marginRatio);
+    const appliedRate = round2(baseRate * (1 + marginRatio));
 
     const phone      = pubPhoneEl.value.trim()  || '314 3329002';
     const amountsRaw = pubAmountsEl.value.trim() || '10000,30000,50000,70000,100000,150000';
@@ -451,6 +503,11 @@ function generateImage() {
         .filter(n => !isNaN(n) && n > 0);
 
     if (amounts.length === 0) { showToast('⚠️ Ingresa al menos un monto'); return; }
+
+    if (!logoImg.complete) {
+        logoImg.addEventListener('load', generateImage, { once: true });
+        return;
+    }
 
     // Canvas size — portrait 9:16 style
     const W   = 600;
@@ -465,22 +522,22 @@ function generateImage() {
 
     // ──── BACKGROUND ────────────────────────────────────
     const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-    bgGrad.addColorStop(0,   '#080d1a');
-    bgGrad.addColorStop(0.45,'#0d1b30');
-    bgGrad.addColorStop(1,   '#060b16');
+    bgGrad.addColorStop(0,   '#22337a');
+    bgGrad.addColorStop(0.45,'#18245a');
+    bgGrad.addColorStop(1,   '#0f1530');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
     // Ambient glow — top right
     const glowTR = ctx.createRadialGradient(W * 0.95, 0, 0, W * 0.95, 0, W * 0.7);
-    glowTR.addColorStop(0, 'rgba(16,185,129,0.14)');
+    glowTR.addColorStop(0, 'rgba(110,86,207,0.30)');
     glowTR.addColorStop(1, 'transparent');
     ctx.fillStyle = glowTR;
     ctx.fillRect(0, 0, W, H);
 
     // Ambient glow — bottom left
     const glowBL = ctx.createRadialGradient(0, H, 0, 0, H, W * 0.65);
-    glowBL.addColorStop(0, 'rgba(59,130,246,0.12)');
+    glowBL.addColorStop(0, 'rgba(74,122,209,0.16)');
     glowBL.addColorStop(1, 'transparent');
     ctx.fillStyle = glowBL;
     ctx.fillRect(0, 0, W, H);
@@ -504,52 +561,34 @@ function generateImage() {
     }
 
     // ──── TOP STRIPE ────────────────────────────────────
-    ctx.fillStyle = 'rgba(16,185,129,0.06)';
+    ctx.fillStyle = 'rgba(233,196,106,0.06)';
     ctx.fillRect(0, 0, W, 5);
 
-    // ──── LOGO CIRCLE ───────────────────────────────────
-    const logoX = W / 2, logoY = 72, logoR = 52;
-    const logoGrad = ctx.createRadialGradient(logoX - 10, logoY - 10, 5, logoX, logoY, logoR);
-    logoGrad.addColorStop(0, '#1de9a4');
-    logoGrad.addColorStop(1, '#059669');
-    ctx.beginPath();
-    ctx.arc(logoX, logoY, logoR, 0, Math.PI * 2);
-    ctx.fillStyle = logoGrad;
-    ctx.fill();
+    // ──── LOGO ──────────────────────────────────────────
+    if (logoImg.naturalWidth) {
+        const logoW = 320;
+        const logoH = logoW * logoImg.naturalHeight / logoImg.naturalWidth;
+        const logoX = (W - logoW) / 2, logoY = 18;
 
-    // Glow ring around logo
-    ctx.shadowColor  = 'rgba(16,185,129,0.5)';
-    ctx.shadowBlur   = 24;
-    ctx.strokeStyle  = 'rgba(16,185,129,0.4)';
-    ctx.lineWidth    = 2;
-    ctx.stroke();
-    ctx.shadowBlur   = 0;
+        ctx.save();
+        ctx.shadowColor   = 'rgba(0,0,0,0.35)';
+        ctx.shadowBlur    = 24;
+        ctx.shadowOffsetY = 6;
+        roundRectPath(ctx, logoX, logoY, logoW, logoH, 18);
+        ctx.fillStyle = '#0f1530';
+        ctx.fill();
+        ctx.restore();
 
-    // Dollar sign inside logo
-    ctx.fillStyle    = '#ffffff';
-    ctx.font         = 'bold 44px Inter, Arial, sans-serif';
-    ctx.textAlign    = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('$', logoX, logoY + 2);
+        ctx.save();
+        roundRectPath(ctx, logoX, logoY, logoW, logoH, 18);
+        ctx.clip();
+        ctx.drawImage(logoImg, logoX, logoY, logoW, logoH);
+        ctx.restore();
+    }
 
-    // ──── BRAND NAME ────────────────────────────────────
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle    = '#ffffff';
-    ctx.font         = '800 32px Inter, Arial, sans-serif';
+    ctx.textAlign     = 'center';
+    ctx.textBaseline  = 'alphabetic';
     ctx.letterSpacing = '1px';
-    ctx.fillText('CAMBIOS', W / 2, 158);
-
-    ctx.fillStyle = '#10b981';
-    ctx.font      = '900 34px Inter, Arial, sans-serif';
-    ctx.fillText('MUSSA', W / 2, 196);
-
-    // Thin separator line under brand
-    ctx.strokeStyle = 'rgba(16,185,129,0.25)';
-    ctx.lineWidth   = 1;
-    ctx.beginPath();
-    ctx.moveTo(W / 2 - 80, 210);
-    ctx.lineTo(W / 2 + 80, 210);
-    ctx.stroke();
 
     // ──── TASA DEL DÍA ──────────────────────────────────
     ctx.fillStyle = '#ffffff';
@@ -568,14 +607,14 @@ function generateImage() {
     ctx.save();
     roundRectPath(ctx, bX, bY, bW, bH, 23);
     const bannerG = ctx.createLinearGradient(bX, bY, bX + bW, bY);
-    bannerG.addColorStop(0,   '#b91c1c');
-    bannerG.addColorStop(0.5, '#dc2626');
-    bannerG.addColorStop(1,   '#b91c1c');
+    bannerG.addColorStop(0,   '#d4ae52');
+    bannerG.addColorStop(0.5, '#e9c46a');
+    bannerG.addColorStop(1,   '#d4ae52');
     ctx.fillStyle = bannerG;
     ctx.fill();
     ctx.restore();
 
-    ctx.fillStyle    = '#ffffff';
+    ctx.fillStyle    = '#141b3d';
     ctx.font         = '800 20px Inter, Arial, sans-serif';
     ctx.textAlign    = 'center';
     ctx.textBaseline = 'middle';
@@ -593,12 +632,12 @@ function generateImage() {
 
     // Rate number — large and highlighted
     const rateStr = appliedRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    ctx.fillStyle    = '#10b981';
+    ctx.fillStyle    = '#e9c46a';
     ctx.font         = '900 72px Inter, Arial, sans-serif';
     ctx.textAlign    = 'center';
 
     // Subtle glow behind rate
-    ctx.shadowColor  = 'rgba(16,185,129,0.5)';
+    ctx.shadowColor  = 'rgba(233,196,106,0.5)';
     ctx.shadowBlur   = 20;
     ctx.fillText(rateStr, W / 2, rateY);
     ctx.shadowBlur   = 0;
@@ -617,11 +656,11 @@ function generateImage() {
     const colR = tX + (tW * 3) / 4;
 
     // Table header row
-    ctx.fillStyle = 'rgba(16,185,129,0.12)';
+    ctx.fillStyle = 'rgba(233,196,106,0.12)';
     roundRectPath(ctx, tX, tY, tW, 40, [8, 8, 0, 0]);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(16,185,129,0.2)';
+    ctx.strokeStyle = 'rgba(233,196,106,0.2)';
     ctx.lineWidth   = 1;
     roundRectPath(ctx, tX, tY, tW, 40, [8, 8, 0, 0]);
     ctx.stroke();
@@ -643,7 +682,7 @@ function generateImage() {
 
     // Table rows
     amounts.forEach((copAmt, i) => {
-        const vesAmt  = copAmt / appliedRate;
+        const vesAmt  = round2(copAmt / appliedRate);
         const rowY    = tY + 40 + i * ROW;
         const isEven  = i % 2 === 0;
 
@@ -664,7 +703,7 @@ function generateImage() {
 
         // VES amount
         const vesStr = vesAmt.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        ctx.fillStyle = '#10b981';
+        ctx.fillStyle = '#e9c46a';
         ctx.font      = '800 21px Inter, Arial, sans-serif';
         ctx.fillText(vesStr, colR, rowY + ROW / 2);
 
@@ -712,7 +751,7 @@ function generateImage() {
     ctx.fillText('Cambios Mussa • Casa de Cambio Confiable', W / 2, footY + pillH + 26);
 
     // Bottom accent line
-    ctx.fillStyle = 'rgba(16,185,129,0.06)';
+    ctx.fillStyle = 'rgba(233,196,106,0.06)';
     ctx.fillRect(0, H - 4, W, 4);
 
     // Show canvas
@@ -749,8 +788,17 @@ function downloadImage() {
 // ─────────────────────────────────────────────────────────
 //  HELPERS
 // ─────────────────────────────────────────────────────────
+function fmtInputDate(value) {
+    const [y, m, d] = value.split('-');
+    return `${d}/${m}/${y}`;
+}
+
 function fmt(n) {
     return n.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function round2(n) {
+    return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
 function showToast(msg) {
