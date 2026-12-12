@@ -1,0 +1,43 @@
+name: Publicar develop
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}develop/
+    steps:
+      - name: Copiar main a la raíz
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: site
+
+      - name: Copiar develop a /develop/
+        uses: actions/checkout@v7
+        with:
+          ref: develop
+          path: site/develop
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
