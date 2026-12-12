@@ -15,6 +15,10 @@ let convFrom = 'COP';
 /** Holds results of the most recent calculation (for registering) */
 let lastCalc = { amountIn: 0 };
 
+const STORAGE_SUFFIX = location.pathname.includes('/develop/') ? '_develop' : '';
+const CONFIG_KEY     = 'casaCambioConfig_v2'  + STORAGE_SUFFIX;
+const HISTORY_KEY    = 'casaCambioHistory_v2' + STORAGE_SUFFIX;
+
 const CURRENCIES = ['USD', 'COP', 'VES'];
 const STRENGTH  = { COP: 0, VES: 1, USD: 2 };
 const CUR_LABEL = { COP: 'COP', VES: 'Bs.', USD: 'USD' };
@@ -117,10 +121,10 @@ function toDateInputValue(d) {
 // ─────────────────────────────────────────────────────────
 function loadData() {
     try {
-        const cfg = localStorage.getItem('casaCambioConfig_v2');
+        const cfg = localStorage.getItem(CONFIG_KEY);
         if (cfg) config = JSON.parse(cfg);
 
-        const hist = localStorage.getItem('casaCambioHistory_v2');
+        const hist = localStorage.getItem(HISTORY_KEY);
         if (hist) history = JSON.parse(hist);
     } catch(e) { console.warn('loadData error:', e); }
 
@@ -131,8 +135,8 @@ function loadData() {
 }
 
 function saveData() {
-    localStorage.setItem('casaCambioConfig_v2',  JSON.stringify(config));
-    localStorage.setItem('casaCambioHistory_v2', JSON.stringify(history));
+    localStorage.setItem(CONFIG_KEY,  JSON.stringify(config));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
 }
 
 // ─────────────────────────────────────────────────────────
