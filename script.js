@@ -11,6 +11,7 @@
 let config = { usdCop: 4200, usdVes: 1000, margin: 5 };
 let history = [];
 let convFrom = 'COP';
+let vesRate  = 'usdVes';
 
 /** Holds results of the most recent calculation (for registering) */
 let lastCalc = { amountIn: 0 };
@@ -41,6 +42,8 @@ const btnRegister   = document.getElementById('btn-register');
 const btnGoPublicity= document.getElementById('btn-go-publicity');
 const convInputs    = document.querySelectorAll('.multi-converter input');
 const multiRatesEl  = document.getElementById('multi-rates');
+const vesBcvSwitch  = document.getElementById('ves-bcv');
+const btnClearCalc  = document.getElementById('btn-clear-calc');
 
 // History
 const filterFromEl        = document.getElementById('filter-from');
@@ -65,6 +68,7 @@ const reportNoteEl        = document.getElementById('report-note');
 // Config
 const inputUsdCop   = document.getElementById('usd-cop');
 const inputUsdVes   = document.getElementById('usd-ves');
+const inputUsdBcv   = document.getElementById('usd-bcv');
 const inputMargin   = document.getElementById('margin-profit');
 const btnSaveConfig = document.getElementById('btn-save-config');
 const previewBase   = document.getElementById('preview-base');
@@ -131,6 +135,7 @@ function loadData() {
     // Populate config form
     inputUsdCop.value = config.usdCop;
     inputUsdVes.value = config.usdVes;
+    inputUsdBcv.value = config.usdBcv ?? '';
     inputMargin.value = config.margin;
 }
 
@@ -148,6 +153,8 @@ function setupEventListeners() {
 
     // Calculator
     convInputs.forEach(el => el.addEventListener('input', () => convertFrom(el)));
+    vesBcvSwitch.addEventListener('click', () => selectVesRate(vesRate === 'usdBcv' ? 'usdVes' : 'usdBcv'));
+    btnClearCalc.addEventListener('click', clearCalculator);
     btnRegister.addEventListener('click', registerTransaction);
     btnGoPublicity.addEventListener('click', () => switchTab('publicity'));
 
@@ -195,7 +202,7 @@ function profitShare(currency) {
 }
 
 function exchange(from, to, amount) {
-    const rates       = { USD: 1, COP: config.usdCop, VES: config.usdVes };
+    const rates       = { USD: 1, COP: config.usdCop, VES: config[vesRate] };
     const keep        = 1 - profitShare(from);
     const givesWeak   = STRENGTH[from] < STRENGTH[to];
     const weak        = givesWeak ? from : to;
@@ -214,6 +221,22 @@ function exchange(from, to, amount) {
 
 function convertFrom(sourceEl) {
     convFrom = sourceEl.dataset.currency;
+    convert();
+}
+
+function selectVesRate(rate) {
+    if (!config[rate]) {
+        showToast('⚠️ Configura la tasa BCV en Config');
+        return;
+    }
+    vesRate = rate;
+    vesBcvSwitch.setAttribute('aria-checked', rate === 'usdBcv');
+    updateMultiRates();
+    convert();
+}
+
+function clearCalculator() {
+    convInputs.forEach(el => { el.value = ''; });
     convert();
 }
 
@@ -253,7 +276,7 @@ function convert() {
 }
 
 function updateMultiRates() {
-    multiRatesEl.textContent = `1 USD = ${fmt(config.usdCop)} COP = ${fmt(config.usdVes)} Bs.`;
+    multiRatesEl.textContent = `1 USD = ${fmt(config.usdCop)} COP = ${fmt(config[vesRate])} Bs.${vesRate === 'usdBcv' ? ' (BCV)' : ''}`;
 }
 
 // ─────────────────────────────────────────────────────────
@@ -468,14 +491,15 @@ function updateRatePreview() {
 function saveConfig() {
     const cop = parseFloat(inputUsdCop.value);
     const ves = parseFloat(inputUsdVes.value);
+    const bcv = parseFloat(inputUsdBcv.value);
     const m   = parseFloat(inputMargin.value);
 
-    if (!cop || !ves || isNaN(m) || cop <= 0 || ves <= 0) {
+    if (!cop || !ves || !bcv || isNaN(m) || cop <= 0 || ves <= 0 || bcv <= 0) {
         showToast('⚠️ Valores inválidos, verifica los datos');
         return;
     }
 
-    config = { usdCop: cop, usdVes: ves, margin: m };
+    config = { usdCop: cop, usdVes: ves, usdBcv: bcv, margin: m };
     saveData();
     showToast('✓ Configuración guardada');
     updatePublicityRatePreview();
