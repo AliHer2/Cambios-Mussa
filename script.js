@@ -197,7 +197,7 @@ function switchTab(tabId) {
 //  CALCULATOR
 // ─────────────────────────────────────────────────────────
 function profitShare(currency) {
-    const marginRatio = config.margin / 100;
+    const marginRatio = vesRate === 'usdBcv' ? 0 : config.margin / 100;
     return currency === 'COP' ? marginRatio / (1 + marginRatio) : marginRatio;
 }
 
@@ -208,7 +208,7 @@ function exchange(from, to, amount) {
     const weak        = givesWeak ? from : to;
     const strong      = givesWeak ? to : from;
     const baseRate    = rates[weak] / rates[strong];
-    const appliedRate = round2(givesWeak ? baseRate / keep : baseRate * keep);
+    const appliedRate = vesRate === 'usdBcv' ? baseRate : round2(givesWeak ? baseRate / keep : baseRate * keep);
     const amountOut   = round2(givesWeak ? amount / appliedRate : amount * appliedRate);
     const fairOut     = round2(givesWeak ? amount / baseRate : amount * baseRate);
 
